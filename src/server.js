@@ -40,24 +40,25 @@ io.on('connection', (socket) => {
     });
 
     // Lead viewing tracking for concurrent viewer warning
-    socket.on('lead:view:start', ({ leadId, userId, userName }) => {
+    socket.on('lead:view:start', ({ leadId, userId, userName, name }) => {
+        const activeName = userName || name || 'Agent';
         const prev = activeViewers.get(socket.id);
         if (prev && prev.leadId !== leadId) {
             socket.leave(`lead:${prev.leadId}`);
             activeViewers.delete(socket.id);
             const remaining = Array.from(activeViewers.values())
                 .filter(v => v.leadId === prev.leadId);
-            io.to(`lead:${prev.leadId}`).emit('lead:viewers', remaining);
+            io.to(`lead:${prev.leadId}`).emit('lead:viewers', { leadId: prev.leadId, viewers: remaining });
         }
 
         socket.join(`lead:${leadId}`);
-        activeViewers.set(socket.id, { leadId, userId, userName, socketId: socket.id });
+        activeViewers.set(socket.id, { leadId, userId, userName: activeName, name: activeName, socketId: socket.id });
 
         const viewers = Array.from(activeViewers.values())
             .filter(v => v.leadId === leadId);
 
-        io.to(`lead:${leadId}`).emit('lead:viewers', viewers);
-        console.log(`[Socket] User ${userName} (ID: ${userId}) started viewing lead ${leadId}`);
+        io.to(`lead:${leadId}`).emit('lead:viewers', { leadId, viewers });
+        console.log(`[Socket] User ${activeName} (ID: ${userId}) started viewing lead ${leadId}`);
     });
 
     socket.on('lead:view:stop', () => {
@@ -67,7 +68,7 @@ io.on('connection', (socket) => {
             activeViewers.delete(socket.id);
             const remaining = Array.from(activeViewers.values())
                 .filter(v => v.leadId === prev.leadId);
-            io.to(`lead:${prev.leadId}`).emit('lead:viewers', remaining);
+            io.to(`lead:${prev.leadId}`).emit('lead:viewers', { leadId: prev.leadId, viewers: remaining });
             console.log(`[Socket] Socket ${socket.id} stopped viewing lead ${prev.leadId}`);
         }
     });
@@ -93,7 +94,7 @@ io.on('connection', (socket) => {
             activeViewers.delete(socket.id);
             const remaining = Array.from(activeViewers.values())
                 .filter(v => v.leadId === prev.leadId);
-            io.to(`lead:${prev.leadId}`).emit('lead:viewers', remaining);
+            io.to(`lead:${prev.leadId}`).emit('lead:viewers', { leadId: prev.leadId, viewers: remaining });
         }
         console.log(`[Socket] Client disconnected: ${socket.id} — Reason: ${reason}`);
     });

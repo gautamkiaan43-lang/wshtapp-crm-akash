@@ -29,14 +29,7 @@ exports.getReportSummary = async (req, res, next) => {
         const team = req.user.team;
         const period = req.query.period;
 
-        // Support agents are denied access to performance/conversion reports
-        if (role === 'SUPPORT' || role === 'Customer Support') {
-            return res.status(403).json({
-                success: false,
-                message: 'Access denied: Support role is not authorized to view performance reports.'
-            });
-        }
-
+        // Support agents have access to reports scoped to their assignment activity
         const dateFilter = getPeriodFilter(period);
 
         // Setup filter based on role scope
@@ -52,6 +45,13 @@ exports.getReportSummary = async (req, res, next) => {
             leadFilter.team = team;
             followupFilter.counselor = { team: team };
             assignmentFilter.lead = { team: team };
+        } else if (role === 'SUPPORT' || role === 'Customer Support') {
+            leadFilter.OR = [
+                { assignedTo: null },
+                { assignmentHistory: { some: { assignedById: userId } } }
+            ];
+            followupFilter.counselorId = userId;
+            assignmentFilter.assignedById = userId;
         }
 
         if (dateFilter) {
@@ -238,10 +238,7 @@ exports.getReportExport = async (req, res, next) => {
         const period = req.query.period;
         const format = req.query.format || 'csv';
 
-        if (role === 'SUPPORT' || role === 'Customer Support') {
-            return res.status(403).json({ success: false, message: 'Access denied.' });
-        }
-
+        // Support agents have access to reports scoped to their assignment activity
         const dateFilter = getPeriodFilter(period);
 
         // Setup filter based on role scope
@@ -257,6 +254,13 @@ exports.getReportExport = async (req, res, next) => {
             leadFilter.team = team;
             followupFilter.counselor = { team: team };
             assignmentFilter.lead = { team: team };
+        } else if (role === 'SUPPORT' || role === 'Customer Support') {
+            leadFilter.OR = [
+                { assignedTo: null },
+                { assignmentHistory: { some: { assignedById: userId } } }
+            ];
+            followupFilter.counselorId = userId;
+            assignmentFilter.assignedById = userId;
         }
 
         if (dateFilter) {
@@ -501,6 +505,16 @@ exports.getReportExport = async (req, res, next) => {
                         ...leadFilter,
                         ...(dateFilter ? { createdAt: dateFilter } : {})
                     },
+                    include: {
+                        assignedUser: { select: { name: true } },
+                        messages: {
+                            orderBy: { timestamp: 'desc' },
+                            take: 1
+                        },
+                        followups: {
+                            orderBy: { scheduledTime: 'desc' }
+                        }
+                    },
                     orderBy: { createdAt: 'desc' }
                 });
 
@@ -520,7 +534,11 @@ exports.getReportExport = async (req, res, next) => {
                     { header: 'Bachelor Year', key: 'bachelorPassingYear', width: 15 },
                     { header: 'Background', key: 'academicBackground', width: 20 },
                     { header: 'IELTS', key: 'ieltsScore', width: 15 },
-                    { header: 'MOI', key: 'moi', width: 15 }
+                    { header: 'MOI', key: 'moi', width: 15 },
+                    { header: 'Last Conversation Date', key: 'lastConversationDate', width: 25 },
+                    { header: 'Follow-up Note', key: 'followUpNote', width: 30 },
+                    { header: 'Next Follow-up Date', key: 'nextFollowUpDate', width: 25 },
+                    { header: 'Assigned Counselor', key: 'assignedCounselor', width: 25 }
                 ];
 
                 customerSheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -531,6 +549,10 @@ exports.getReportExport = async (req, res, next) => {
                 };
 
                 customerLeads.forEach(l => {
+                    const lastMsg = l.messages[0];
+                    const latestFollowUp = l.followups[0];
+                    const nextPendingFollowUp = l.followups.find(f => f.status === 'Pending');
+
                     customerSheet.addRow({
                         id: l.id,
                         name: l.name,
@@ -546,7 +568,11 @@ exports.getReportExport = async (req, res, next) => {
                         bachelorPassingYear: l.bachelorPassingYear,
                         academicBackground: l.academicBackground,
                         ieltsScore: l.ieltsScore,
-                        moi: l.moi
+                        moi: l.moi,
+                        lastConversationDate: lastMsg ? new Date(lastMsg.timestamp).toLocaleString() : 'N/A',
+                        followUpNote: latestFollowUp ? latestFollowUp.notes || 'N/A' : 'N/A',
+                        nextFollowUpDate: nextPendingFollowUp ? new Date(nextPendingFollowUp.scheduledTime).toLocaleString() : (l.followUpDate ? new Date(l.followUpDate).toLocaleString() : 'N/A'),
+                        assignedCounselor: l.assignedUser ? l.assignedUser.name : 'Unassigned'
                     });
                 });
 

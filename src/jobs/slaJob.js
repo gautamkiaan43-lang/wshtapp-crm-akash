@@ -58,8 +58,48 @@ const initSlaJob = () => {
 
     // Follow-up Monitor Job (Checks every hour)
     cron.schedule('0 * * * *', async () => {
-        console.log('[FollowUp Job] Checking for pending follow-ups due today...');
+        console.log('[FollowUp Job] Checking for pending and missed follow-ups...');
         try {
+            const currentTime = new Date();
+
+            // 1. Missed Follow-up Detection
+            const missedFollowups = await prisma.leadFollowup.findMany({
+                where: {
+                    status: 'Pending',
+                    scheduledTime: { lt: currentTime }
+                },
+                include: { lead: { select: { name: true } } }
+            });
+
+            if (missedFollowups.length > 0) {
+                console.log(`[FollowUp Job] Detected ${missedFollowups.length} missed follow-ups.`);
+                for (const followup of missedFollowups) {
+                    await prisma.leadFollowup.update({
+                        where: { id: followup.id },
+                        data: { status: 'Missed' }
+                    });
+
+                    await prisma.notification.create({
+                        data: {
+                            userId: followup.counselorId,
+                            message: `⚠️ URGENT: You missed a scheduled follow-up for lead "${followup.lead.name}".`,
+                            status: 'Unread'
+                        }
+                    });
+
+                    await prisma.activityLog.create({
+                        data: {
+                            userId: followup.counselorId,
+                            action: 'FOLLOWUP_MISSED',
+                            module: 'followup',
+                            details: `Auto-detected missed follow-up for lead "${followup.lead.name}" (Lead ID: ${followup.leadId})`,
+                            status: 'Failed'
+                        }
+                    }).catch(() => {});
+                }
+            }
+
+            // 2. Pending Follow-up Reminders (Due today)
             const now = new Date();
             const startOfDay = new Date(now.setHours(0, 0, 0, 0));
             now.setHours(23, 59, 59, 999);

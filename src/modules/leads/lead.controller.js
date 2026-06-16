@@ -44,7 +44,11 @@ const getNextCounselor = async (tx, team = null) => {
 // ─────────────────────────────────────────────────
 exports.getLeads = async (req, res, next) => {
     try {
-        const { country, status, dateRange, search, academicBackground, moi, ieltsRange, bachelorCgpaRange, sscPassingYearRange, hscPassingYearRange, bachelorPassingYearRange } = req.query;
+        const { 
+            country, status, dateRange, search, academicBackground, moi, 
+            ieltsRange, bachelorCgpaRange, sscPassingYearRange, hscPassingYearRange, bachelorPassingYearRange,
+            priority, source, branch, leadType, assignedTo, nextFollowUpDate
+        } = req.query;
         const role = req.user?.roleName || req.user?.role?.name || '';
 
         const where = { ...req.leadScope };
@@ -58,6 +62,64 @@ exports.getLeads = async (req, res, next) => {
         if (status && status !== 'All Stages') where.stage = status;
         if (academicBackground) where.academicBackground = academicBackground;
         if (moi) where.moi = moi;
+
+        // Date Range Filter
+        if (dateRange && dateRange !== 'All') {
+            const now = new Date();
+            const start = new Date(now);
+            let applyDateFilter = true;
+            if (dateRange.toLowerCase() === 'today') {
+                start.setHours(0, 0, 0, 0);
+            } else if (dateRange.toLowerCase() === 'weekly' || dateRange.toLowerCase() === 'last 7 days') {
+                start.setDate(now.getDate() - 7);
+            } else if (dateRange.toLowerCase() === 'monthly' || dateRange.toLowerCase() === 'last 30 days') {
+                start.setDate(now.getDate() - 30);
+            } else {
+                applyDateFilter = false;
+            }
+            if (applyDateFilter) {
+                where.createdAt = { gte: start, lte: now };
+            }
+        }
+
+        // Assigned Counselor Filter
+        if (assignedTo && assignedTo !== 'All') {
+            if (assignedTo === 'Unassigned') {
+                where.assignedTo = null;
+            } else {
+                where.assignedTo = parseInt(assignedTo);
+            }
+        }
+
+        // Priority Filter
+        if (priority && priority !== 'All') {
+            where.priority = priority;
+        }
+
+        // Source Filter
+        if (source && source !== 'All') {
+            where.source = source;
+        }
+
+        // Branch Filter
+        if (branch && branch !== 'All') {
+            where.branch = branch;
+        }
+
+        // Lead Type Filter
+        if (leadType && leadType !== 'All') {
+            where.leadType = leadType;
+        }
+
+        // Next Follow-up Date Filter
+        if (nextFollowUpDate) {
+            const followUpLimit = new Date(nextFollowUpDate);
+            const startLimit = new Date(followUpLimit);
+            startLimit.setHours(0, 0, 0, 0);
+            const endLimit = new Date(followUpLimit);
+            endLimit.setHours(23, 59, 59, 999);
+            where.followUpDate = { gte: startLimit, lte: endLimit };
+        }
 
         const parseRange = (field, rangeStr) => {
             if (rangeStr && rangeStr.includes('-')) {
@@ -115,7 +177,7 @@ exports.getLeads = async (req, res, next) => {
 // ─────────────────────────────────────────────────
 exports.createLead = async (req, res, next) => {
     try {
-        const { name, country, phone, email, program, stage, score, source, assignedTo, team, priority, currentAddress, sscGpa, sscPassingYear, hscGpa, hscPassingYear, bachelorCgpa, bachelorPassingYear, academicBackground, ieltsScore, moi } = req.body;
+        const { name, country, phone, email, program, stage, score, source, assignedTo, team, priority, currentAddress, sscGpa, sscPassingYear, hscGpa, hscPassingYear, bachelorCgpa, bachelorPassingYear, academicBackground, ieltsScore, moi, branch, leadType } = req.body;
 
         if (!country) {
             return res.status(400).json({ success: false, message: 'Country is required to create a lead.' });
@@ -174,7 +236,9 @@ exports.createLead = async (req, res, next) => {
                     bachelorPassingYear: bachelorPassingYear ? parseInt(bachelorPassingYear) : null,
                     academicBackground,
                     ieltsScore: ieltsScore ? parseFloat(ieltsScore) : null,
-                    moi
+                    moi,
+                    branch,
+                    leadType
                 },
                 include: { status: true }
             });
@@ -226,7 +290,7 @@ exports.createLead = async (req, res, next) => {
 // ─────────────────────────────────────────────────
 exports.updateLead = async (req, res, next) => {
     try {
-        const { name, country, phone, email, program, stage, score, source, assignedTo, team, priority, followUpDate, currentAddress, sscGpa, sscPassingYear, hscGpa, hscPassingYear, bachelorCgpa, bachelorPassingYear, academicBackground, ieltsScore, moi } = req.body;
+        const { name, country, phone, email, program, stage, score, source, assignedTo, team, priority, followUpDate, currentAddress, sscGpa, sscPassingYear, hscGpa, hscPassingYear, bachelorCgpa, bachelorPassingYear, academicBackground, ieltsScore, moi, branch, leadType } = req.body;
         const leadId = parseInt(req.params.id);
         const role = req.user?.roleName || req.user?.role?.name || '';
 
@@ -308,6 +372,8 @@ exports.updateLead = async (req, res, next) => {
         if (academicBackground !== undefined) data.academicBackground = academicBackground;
         if (ieltsScore !== undefined) data.ieltsScore = ieltsScore ? parseFloat(ieltsScore) : null;
         if (moi !== undefined) data.moi = moi;
+        if (branch !== undefined) data.branch = branch;
+        if (leadType !== undefined) data.leadType = leadType;
 
         if (Object.keys(data).length === 0) {
             return res.status(400).json({ success: false, message: 'No fields to update' });
@@ -551,18 +617,28 @@ exports.exportLeads = async (req, res, next) => {
 
         const leads = await prisma.lead.findMany({
             where,
+            include: {
+                assignedUser: { select: { name: true } },
+                messages: { orderBy: { timestamp: 'desc' }, take: 1 },
+                followups: { orderBy: { createdAt: 'desc' }, take: 1 }
+            },
             orderBy: { createdAt: 'desc' }
         });
 
         const canExportAcademic = ['ADMIN', 'MANAGER', 'SUPER_ADMIN'].includes(role.toUpperCase());
 
-        let csvContent = 'ID,Name,Country,Phone,Email,Program,Stage,Priority,Source,Created At';
+        let csvContent = 'ID,Name,Country,Phone,Email,Program,Stage,Priority,Source,Created At,Last Conversation Date,Next Follow-up Date,Assigned Counselor,Follow-up Note';
         if (canExportAcademic) {
             csvContent += ',Address,SSC GPA,SSC Year,HSC GPA,HSC Year,Bachelor CGPA,Bachelor Year,Background,IELTS,MOI';
         }
         csvContent += '\n';
 
         leads.forEach(l => {
+            const lastConvDate = l.messages && l.messages.length > 0 ? new Date(l.messages[0].timestamp).toISOString() : '';
+            const nextFollowUp = l.followUpDate ? new Date(l.followUpDate).toISOString() : '';
+            const assignedCounselor = l.assignedUser ? l.assignedUser.name : 'Unassigned';
+            const followUpNote = l.followups && l.followups.length > 0 ? l.followups[0].notes || '' : '';
+
             let row = [
                 l.id,
                 `"${l.name || ''}"`,
@@ -573,7 +649,11 @@ exports.exportLeads = async (req, res, next) => {
                 `"${l.stage || 'New'}"`,
                 `"${l.priority || 'Medium'}"`,
                 `"${l.source || 'Website'}"`,
-                new Date(l.createdAt).toISOString()
+                new Date(l.createdAt).toISOString(),
+                `"${lastConvDate}"`,
+                `"${nextFollowUp}"`,
+                `"${assignedCounselor}"`,
+                `"${followUpNote.replace(/"/g, '""')}"`
             ];
 
             if (canExportAcademic) {

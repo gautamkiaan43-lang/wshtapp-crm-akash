@@ -118,10 +118,23 @@ const scopeLeads = (req, res, next) => {
         req.leadScope = { assignedTo: req.user.id };
     } else if (role === 'TEAM_LEADER') {
         req.leadScope = { team: req.user.team };
-    } else if (role === 'SUPPORT') {
-        req.leadScope = { 
-            assignedTo: null,
-            ...(req.user.team && req.user.team !== 'General' ? { team: req.user.team } : {})
+    } else if (role === 'SUPPORT' || role === 'Customer Support') {
+        const thirtyDaysAgo = new Date();
+        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+        req.leadScope = {
+            OR: [
+                { assignedTo: null },
+                ...(req.user.team && req.user.team !== 'General' ? [{ team: req.user.team }] : []),
+                {
+                    assignmentHistory: {
+                        some: {
+                            assignedById: req.user.id,
+                            assignedAt: { gte: thirtyDaysAgo }
+                        }
+                    }
+                }
+            ]
         };
     } else {
         req.leadScope = {}; // Full access

@@ -91,6 +91,8 @@ model Lead {
   team           String?         @default("General")
   priority       LeadPriority    @default(Medium)
   followUpDate   DateTime?
+  branch         String?
+  leadType       String?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 
